@@ -10,10 +10,12 @@ import { UrgentOrderCard } from './UrgentOrderCard';
 
 import { BaseOrder, AdminOrder } from '@/types/order';
 import { useDashboard } from '@/components/dashboard/hooks/useDashboard';
+import { useState, useEffect } from 'react';
 
 import {
   Plus,
   Package,
+  Store,
   Clock,
   TrendingUp,
   ShoppingBag,
@@ -26,6 +28,14 @@ type Role = 'cliente' | 'funcionario';
 
 export function DashboardView({ role }: { role: Role }) {
   const isCliente = role === 'cliente';
+
+  const [globalRole, setGlobalRole] = useState<string | null>(null);
+
+  useEffect(() => {
+    setGlobalRole(localStorage.getItem('role'));
+  }, []);
+
+  const hasCompany = globalRole === 'funcionario' || globalRole === 'administrador' || globalRole === 'funcionario_adm';
 
   const { orders, stats, loading } = useDashboard(role);
 
@@ -46,7 +56,7 @@ export function DashboardView({ role }: { role: Role }) {
               {isCliente ? 'Bienvenido' : 'Panel de Producción'}
             </h1>
             <p className="text-sm text-muted-foreground sm:text-base">
-              {isCliente ? 'Gestiona tus pedidos y crea nuevos diseños personalizados' : 'Gestiona pedidos y organiza el calendario de producción'} 
+              {isCliente ? 'Gestiona tus pedidos y crea nuevos diseños personalizados' : 'Gestiona pedidos, asigna solicitudes pendientes y organiza la producción'}
             </p>
           </div>
 
@@ -55,8 +65,8 @@ export function DashboardView({ role }: { role: Role }) {
               <Button><Plus /> Crear Pedido</Button>
             </Link>
           ) : (
-            <Link href="/funcionario/calendario">
-              <Button>Ver Calendario</Button>
+            <Link href="/funcionario/pedidos-pendientes">
+              <Button>Pedidos Pendientes</Button>
             </Link>
           )}
         </div>
@@ -64,112 +74,114 @@ export function DashboardView({ role }: { role: Role }) {
         {/* STATS */}
         {isCliente ? (
           <div className="grid w-full gap-6 md:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Pendientes de pago" value={stats.pending_payment} icon={<Clock />} colorClass="bg-rose-100" />
-            <StatCard label="Activos" value={stats.active} icon={<Package />} colorClass="bg-blue-100" />
-            <StatCard label="Pendientes de entrega" value={stats.ready} icon={<CheckCircle />} colorClass="bg-amber-100" />
-            <StatCard label="Totales" value={stats.total} icon={<TrendingUp />} colorClass="bg-green-100" />
+            <StatCard label="Pendientes de pago" value={stats.pending_payment} icon={<Clock />} colorClass="bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-400" />
+            <StatCard label="Activos" value={stats.active} icon={<Package />} colorClass="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400" />
+            <StatCard label="Pendientes de entrega" value={stats.ready} icon={<CheckCircle />} colorClass="bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400" />
+            <StatCard label="Totales" value={stats.total} icon={<TrendingUp />} colorClass="bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-400" />
           </div>
         ) : (
           <div className="grid w-full gap-6 md:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="En Diseño" value={stats.design} icon={<AlertCircle />} colorClass="bg-blue-100" />
-            <StatCard label="En Producción" value={stats.production} icon={<Clock />} colorClass="bg-amber-100" />
-            <StatCard label="Listo para entregar" value={stats.ready} icon={<CheckCircle />} colorClass="bg-green-100" />
-            <StatCard label="Total Pedidos" value={stats.total} icon={<Package />} colorClass="bg-purple-100" />
+            <StatCard label="En Diseño" value={stats.design} icon={<AlertCircle />} colorClass="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400" />
+            <StatCard label="En Producción" value={stats.production} icon={<Clock />} colorClass="bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400" />
+            <StatCard label="Listo para entregar" value={stats.ready} icon={<CheckCircle />} colorClass="bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-400" />
+            <StatCard label="Total Pedidos" value={stats.total} icon={<Package />} colorClass="bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400" />
           </div>
         )}
 
         {/* ACCESOS RÁPIDOS */}
         <section>
-        <h2 className="text-xl font-semibold mb-4">Accesos Rápidos</h2>
+          <h2 className="mb-4 text-xl font-semibold">Accesos Rápidos</h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="mx-auto grid w-full max-w-5xl grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {isCliente ? (
-            <>
+              <>
                 <QuickActionCard
-                href="/cliente/crear-pedido"
-                icon={<Plus className="w-5 h-5 text-white" />}
-                iconBg="bg-gradient-to-br from-accent to-accent-magenta"
-                title="Crear Pedido"
-                description="Diseña un producto personalizado con IA"
+                  href="/cliente/crear-pedido"
+                  icon={<Plus className="w-5 h-5 text-white" />}
+                  iconBg="bg-gradient-to-br from-accent to-accent-magenta"
+                  title="Crear Pedido"
+                  description="Diseña un producto personalizado con IA"
                 />
 
                 <QuickActionCard
-                href="/marketplace"
-                icon={<ShoppingBag className="w-5 h-5 text-primary" />}
-                iconBg="bg-primary/10"
-                title="Marketplace"
-                description="Explora productos listos"
+                  href="/marketplace"
+                  icon={<ShoppingBag className="w-5 h-5 text-primary" />}
+                  iconBg="bg-primary/10"
+                  title="Marketplace"
+                  description="Explora productos listos"
                 />
 
                 <QuickActionCard
-                href="/cliente/pedidos"
-                icon={<Package className="w-5 h-5 text-primary" />}
-                iconBg="bg-primary/10"
-                title="Mis Pedidos"
-                description="Ver historial"
+                  href="/cliente/pedidos"
+                  icon={<Package className="w-5 h-5 text-primary" />}
+                  iconBg="bg-primary/10"
+                  title="Mis Pedidos"
+                  description="Ver historial"
                 />
-            </>
+
+                {!hasCompany && (
+                  <QuickActionCard
+                    href="/crear-empresa"
+                    icon={<Store className="w-5 h-5 text-primary" />}
+                    iconBg="bg-primary/10"
+                    title="Vende tus productos"
+                    description="Registra tu empresa y empieza a vender"
+                  />
+                )}
+              </>
             ) : (
-            <>
+              <>
                 <QuickActionCard
-                href="/funcionario/pedidos"
-                icon={<Package className="w-5 h-5 text-primary" />}
-                iconBg="bg-primary/10"
-                title="Gestionar Pedidos"
-                description="Actualizar estados"
+                  href="/funcionario/pedidos"
+                  icon={<Package className="w-5 h-5 text-primary" />}
+                  iconBg="bg-primary/10"
+                  title="Gestionar Pedidos"
+                  description="Actualizar estados"
                 />
 
                 <QuickActionCard
-                href="/funcionario/calendario"
-                icon={<Clock className="w-5 h-5 text-white" />}
-                iconBg="bg-gradient-to-br from-accent to-accent-magenta"
-                title="Calendario"
-                description="Organizar producción"
+                  href="/funcionario/pedidos-pendientes"
+                  icon={<Clock className="w-5 h-5 text-primary" />}
+                  iconBg="bg-primary/10"
+                  title="Pedidos Pendientes"
+                  description="Asignar pedidos personalizados"
                 />
 
                 <QuickActionCard
-                href="/funcionario/marketplace"
-                icon={<ShoppingBag className="w-5 h-5 text-primary" />}
-                iconBg="bg-primary/10"
-                title="Marketplace"
-                description="Administrar productos"
+                  href="/funcionario/marketplace"
+                  icon={<ShoppingBag className="w-5 h-5 text-primary" />}
+                  iconBg="bg-primary/10"
+                  title="Gestionar Marketplace"
+                  description="Administrar productos"
                 />
-
-                <QuickActionCard
-                href="/funcionario/ventas"
-                icon={<TrendingUp className="w-5 h-5 text-white" />}
-                iconBg="bg-gradient-to-br from-blue-500 to-indigo-600"
-                title="Ventas y Finanzas"
-                description="Métricas de tu empresa"
-                />
-            </>
+              </>
             )}
-        </div>
+          </div>
         </section>
 
         {/* LISTA */}
         <section>
-        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-semibold">
-            {isCliente ? 'Pedidos Recientes' : 'Pedidos Urgentes'}
+              {isCliente ? 'Pedidos Recientes' : 'Pedidos Urgentes'}
             </h2>
 
             <Link href={isCliente ? '/cliente/pedidos' : '/funcionario/pedidos'}>
-            <Button variant="ghost" size="sm">
+              <Button variant="ghost" size="sm">
                 Ver todos
-            </Button>
+              </Button>
             </Link>
-        </div>
+          </div>
 
-        <div className="space-y-4">
+          <div className="space-y-4">
             {orders.slice(0, 3).map((order) =>
-            isCliente ? (
+              isCliente ? (
                 <OrderCard key={order.id} order={order as BaseOrder} />
-            ) : (
+              ) : (
                 <UrgentOrderCard key={order.id} order={order as AdminOrder} />
-            )
+              )
             )}
-        </div>
+          </div>
         </section>
       </main>
     </div>

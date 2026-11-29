@@ -70,7 +70,10 @@ export default function Header() {
   const roleRoutePrefix = roleRoutePrefixMap[role ?? ""] ?? `/${role}`;
 
   // Determinar si estamos en el modo del rol o en el modo cliente
-  const isRoleMode = pathname?.startsWith(roleRoutePrefix);
+  const isRoleMode =
+    role === "funcionario_adm"
+      ? Boolean(pathname?.startsWith("/funcionario") || pathname?.startsWith("/funcionario-adm"))
+      : pathname?.startsWith(roleRoutePrefix);
 
   const handleModeToggle = (targetIsRole: boolean) => {
     if (!pathname || !role) return;
@@ -81,13 +84,14 @@ export default function Header() {
       // Switched to Cliente mode
       if (pathname.startsWith(roleRoutePrefix)) {
         const strippedPath = pathname.replace(roleRoutePrefix, "");
+        const validClientPaths = ["/pedidos", "/crear-pedido"];
 
         if (strippedPath.startsWith("/marketplace")) {
           router.push(strippedPath);
-        } else if (strippedPath === "" || strippedPath === "/") {
-          router.push("/cliente/dashboard");
-        } else {
+        } else if (validClientPaths.some(p => strippedPath.startsWith(p))) {
           router.push(`/cliente${strippedPath}`);
+        } else {
+          router.push("/cliente/dashboard");
         }
       } else {
         router.push("/cliente/dashboard");

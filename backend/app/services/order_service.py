@@ -8,10 +8,12 @@ from app.models.file_assets import FileAsset
 from app.models.order import Order
 from app.models.order_item import OrderItem
 from app.models.order_item_attribute import OrderItemAttribute
+from app.models.notification import Notification
 from app.models.product_attribute import ProductAttribute
 from app.models.product_attribute_value import ProductAttributeValue
 from app.models.inventory import Inventory
 from app.models.product import Product
+from app.models.product_shape import ProductShape
 from app.models.product_type import ProductType
 from app.models.productionStage import ProductionStage
 from app.models.statusHistory import StatusHistory
@@ -78,16 +80,14 @@ class OrderService:
         Considera tanto ProductionStages como transaction statuses.
         """
         from sqlalchemy import and_, or_
-        
-        # Órdenes con transacciones en estado pending/declined/etc
+
         pending_tx = (
             db.query(Order.id)
             .join(Transaction)
             .filter(Transaction.status.in_(["pending", "declined", "expired", "cancelled", "refunded", "unknown"]))
             .distinct()
         )
-        
-        # También incluir órdenes con stage ProductionStage.name = "Pendiente de pago" si existe
+
         pending_stage_ids = (
             db.query(Order.id)
             .join(Order.items)
@@ -95,13 +95,25 @@ class OrderService:
             .filter(ProductionStage.name.in_(["Pendiente de pago"]))
             .distinct()
         )
-        
+
         return or_(Order.id.in_(pending_tx), Order.id.in_(pending_stage_ids))
+
+    @staticmethod
+    def _get_filter_for_pending_custom_orders(db: Session):
+        from sqlalchemy import and_
+
+        pending_stage = OrderService._ensure_stage(db, "Pendiente")
+        return and_(
+            Order.items.any(OrderItem.current_stage_id == pending_stage.id),
+            Order.items.any(OrderItem.product_id.is_(None)),
+        )
 
     @staticmethod
     def _canonical_status(value: str | None) -> str:
         normalized = OrderService._normalize_status(value)
 
+        if normalized == "pendiente":
+            return "Pendiente"
         if normalized in {"pendiente de pago", "pendiente_pago", "pending payment"}:
             return "Pendiente de pago"
         if normalized == "en diseño":
@@ -214,6 +226,17 @@ class OrderService:
         media_kind = (asset.media_kind or "").lower()
         mime_type = (asset.mime_type or "").lower()
         return media_kind == "video" or mime_type.startswith("video/")
+
+    @staticmethod
+    def _order_asset_media_role(asset: FileAsset) -> str | None:
+        media_role = (asset.media_role or "").strip().lower()
+        if media_role:
+            return media_role
+        if (asset.file_type or "") == "product_main":
+            return "main"
+        if (asset.file_type or "") == "product_gallery":
+            return "gallery"
+        return "attachment"
 
     @staticmethod
     def _resolve_order_assets(db: Session, item: OrderItem | None) -> list[FileAsset]:
@@ -413,7 +436,7 @@ class OrderService:
 
     @staticmethod
     def get_dashboard_data(db: Session, user_id: int, role_name: str, company_id: int | None = None):
-        is_funcionario = role_name == "funcionario"
+        is_funcionario = role_name in {"funcionario", "funcionario_adm"}
         is_admin = role_name == "administrador"
 
         query = (
@@ -779,9 +802,18 @@ class OrderService:
             raise ValueError("La imagen es obligatoria")
         if not data.attributes:
             raise ValueError("Faltan datos de configuración (atributos)")
+        if not data.shape_id:
+            raise ValueError("Debes seleccionar un shape de producto")
 
-        pending_stage = OrderService._ensure_stage(db, "Pendiente de pago")
+        shape = db.query(ProductShape).filter(ProductShape.id == data.shape_id).first()
+        if not shape and data.shape_name:
+            shape = db.query(ProductShape).filter(ProductShape.name == data.shape_name).first()
+        if not shape:
+            raise ValueError("Shape de producto no válido")
+
+        pending_stage = OrderService._ensure_stage(db, "Pendiente")
         OrderService._ensure_stage(db, "En diseño")
+        OrderService._ensure_stage(db, "Pendiente de pago")
 
         product_type_obj = db.query(ProductType).filter(ProductType.name == data.product_type).first()
         if not product_type_obj:
@@ -841,6 +873,23 @@ class OrderService:
                 )
             )
 
+        db.add(
+            OrderItemAttribute(
+                order_item_id=item.id,
+                attribute_code="shape_id",
+                attribute_label="Shape ID",
+                value=str(shape.id),
+            )
+        )
+        db.add(
+            OrderItemAttribute(
+                order_item_id=item.id,
+                attribute_code="shape_name",
+                attribute_label="Shape",
+                value=shape.name,
+            )
+        )
+
         base_prices = {
             "bordado": 15000,
             "neon-flex": 45000,
@@ -856,17 +905,166 @@ class OrderService:
         db.commit()
         db.refresh(order)
         
-        # Crear registro en transactions
-        OrderService._create_transaction(
-            db=db,
-            order_id=order.id,
-            user_id=user_id,
-            amount=total_amount,
-            payment_method="payu",
-        )
-        db.commit()
-        
         return order
+
+    @staticmethod
+    def get_pending_custom_orders_page(
+        db: Session,
+        page: int,
+        page_size: int,
+        search: str | None = None,
+    ):
+        pending_stage = OrderService._ensure_stage(db, "Pendiente")
+        query = (
+            db.query(Order)
+            .options(*OrderService._order_query_options())
+            .filter(Order.items.any(OrderItem.current_stage_id == pending_stage.id))
+            .filter(Order.items.any(OrderItem.product_id.is_(None)))
+            .order_by(Order.created_at.desc())
+        )
+
+        if search:
+            raw = search.strip()
+            term = f"%{raw}%"
+            term_numeric = raw.replace("#", "")
+            matching_ids = (
+                db.query(Order.id)
+                .join(User, Order.user_id == User.id)
+                .join(Order.items)
+                .join(OrderItem.product_type)
+                .filter(
+                    (cast(Order.id, String).ilike(term))
+                    | (cast(Order.id, String).ilike(f"%{term_numeric}%"))
+                    | (User.first_name.ilike(term))
+                    | (User.last_name.ilike(term))
+                    | (User.email.ilike(term))
+                    | (ProductType.name.ilike(term))
+                )
+                .distinct()
+            )
+            query = query.filter(Order.id.in_(matching_ids))
+
+        page_data = OrderService._paginate(query, page, page_size)
+        serialized = [OrderService._serialize_order(db, order, include_client=True, include_image_url=True) for order in page_data["items"]]
+
+        return {
+            "items": serialized,
+            "page": page_data["page"],
+            "pageSize": page_data["page_size"],
+            "totalItems": page_data["total_items"],
+            "totalPages": page_data["total_pages"],
+        }
+
+    @staticmethod
+    def accept_pending_custom_order(
+        db: Session,
+        order_id: int,
+        accepted_by_user_id: int,
+        company_id: int,
+    ):
+        order = (
+            db.query(Order)
+            .options(*OrderService._order_query_options())
+            .filter(Order.id == order_id)
+            .first()
+        )
+
+        if not order or not order.items:
+            raise ValueError("Pedido no encontrado")
+
+        item = order.items[0]
+        pending_stage = OrderService._ensure_stage(db, "Pendiente")
+        pending_payment_stage = OrderService._ensure_stage(db, "Pendiente de pago")
+
+        if item.current_stage_id != pending_stage.id or item.product_id is not None:
+            raise ValueError("Solo se pueden aceptar pedidos personalizados pendientes")
+
+        shape_attr = next((attr for attr in item.attributes if attr.attribute_code == "shape_id"), None)
+        shape_name_attr = next((attr for attr in item.attributes if attr.attribute_code == "shape_name"), None)
+        shape = None
+        if shape_attr and shape_attr.value and str(shape_attr.value).isdigit():
+            shape = db.query(ProductShape).filter(ProductShape.id == int(shape_attr.value)).first()
+        if not shape and shape_name_attr and shape_name_attr.value:
+            shape = db.query(ProductShape).filter(ProductShape.name == shape_name_attr.value).first()
+
+        if not shape:
+            raise ValueError("No se encontró el shape asociado al pedido")
+
+        if not item.product_type_id:
+            raise ValueError("El pedido no tiene tipo de producto asociado")
+
+        subtotal = float(order.total_amount or 0) / (1 + OrderService.VAT_RATE_CO)
+        product = Product(
+            company_id=company_id,
+            product_type_id=item.product_type_id,
+            product_shape_id=shape.id,
+            created_by_user_id=accepted_by_user_id,
+            name=f"Pedido personalizado #{order.id}",
+            description="Producto contenedor generado desde un pedido personalizado aceptado.",
+            base_price=round(subtotal, 2),
+            is_public=False,
+            is_active=True,
+        )
+        db.add(product)
+        db.flush()
+
+        previous_stage_id = item.current_stage_id
+        item.product_id = product.id
+        item.current_stage_id = pending_payment_stage.id
+        db.add(
+            StatusHistory(
+                order_item_id=item.id,
+                production_stage_id=previous_stage_id,
+                new_stage_id=pending_payment_stage.id,
+                changed_by=accepted_by_user_id,
+                changed_at=OrderService._now_local(),
+            )
+        )
+
+        db.commit()
+        db.refresh(order)
+
+        user = order.user if order.user else db.query(User).filter(User.id == order.user_id).first()
+        company = db.query(Company).filter(Company.id == company_id).first()
+        company_name = company.name if company else "la empresa"
+        product_name = shape.name or (item.product_type.name if item.product_type and item.product_type.name else "tu pedido")
+
+        if user:
+            try:
+                notification = Notification(
+                    user_id=user.id,
+                    title="Tu pedido fue aceptado",
+                    message=f"Tu pedido #{order.id} fue aceptado por {company_name}. Ya puedes revisarlo y pagarlo desde tus pedidos.",
+                    type="custom-order-accepted",
+                    is_read=False,
+                    link_url="/cliente/pedidos",
+                    created_at=OrderService._now_local(),
+                )
+                db.add(notification)
+                db.flush()
+
+                if user.email:
+                    result = EmailService.send_order_accepted_email(
+                        recipient_email=user.email,
+                        first_name=user.first_name,
+                        order_id=order.id,
+                        order_name=product_name,
+                        company_name=company_name,
+                    )
+                    if result.get("status") == "error":
+                        logger.warning("No se pudo enviar el correo de pedido aceptado: %s", result.get("error"))
+                db.commit()
+            except Exception:
+                db.rollback()
+
+        updated_order = (
+            db.query(Order)
+            .options(*OrderService._order_query_options())
+            .filter(Order.id == order_id)
+            .first()
+        )
+
+        return OrderService._serialize_order(db, updated_order, include_client=True, include_image_url=True)
 
     @staticmethod
     def create_marketplace_order(db: Session, user_id: int, data):
@@ -973,6 +1171,7 @@ class OrderService:
         for source_asset in product_assets:
             source_bucket = source_asset.bucket_name
             source_path = source_asset.storage_path
+            source_media_role = OrderService._order_asset_media_role(source_asset)
 
             if source_path:
                 public_prefix = f"/object/public/{source_bucket}/"
@@ -988,53 +1187,79 @@ class OrderService:
                 elif public_prefix in source_path:
                     source_path = source_path.split(public_prefix, 1)[1]
 
-            file_ext = source_path.split(".")[-1] if source_path and "." in source_path else (source_asset.extension or "png")
-            order_storage_path = f"{user_id}/orders/{order.id}/{uuid4().hex}.{file_ext}"
-
-            try:
-                file_bytes = supabase_admin.storage.from_(source_bucket).download(source_path)
-                fallback_content_type = f"video/{file_ext}" if (source_asset.media_kind or "").lower() == "video" else f"image/{file_ext}"
-                supabase_admin.storage.from_(order_bucket).upload(
-                    path=order_storage_path,
-                    file=file_bytes,
-                    file_options={"content-type": source_asset.mime_type or fallback_content_type},
-                )
-
-                db.add(
-                    FileAsset(
-                        bucket_name=order_bucket,
-                        storage_path=order_storage_path,
-                        file_type="reference_image",
-                        order_item_id=item.id,
-                        is_active=True,
-                        media_kind=source_asset.media_kind,
-                        media_role="attachment",
-                        sort_order=None,
-                        mime_type=source_asset.mime_type,
-                    )
-                )
-                db.flush()
-                copied_assets += 1
-            except Exception as exc:
-                logger.error(f"Error copiando asset {source_bucket}/{source_path} para orden {order.id}: {str(exc)}")
-                try:
-                    db.add(
-                        FileAsset(
-                            bucket_name=source_bucket,
-                            storage_path=source_path,
-                            file_type="reference_image",
-                            order_item_id=item.id,
-                            is_active=True,
-                            media_kind=source_asset.media_kind,
-                            media_role=source_asset.media_role,
-                            sort_order=source_asset.sort_order,
-                            mime_type=source_asset.mime_type,
-                        )
-                    )
-                    copied_assets += 1
-                except Exception as exc2:
-                    logger.error(f"Error al crear FileAsset de fallback para {source_bucket}/{source_path}: {str(exc2)}")
+                if not source_path:
                     continue
+
+                file_ext = source_path.split(".")[-1] if "." in source_path else (source_asset.extension or "png")
+                order_storage_path = f"{user_id}/orders/{order.id}/{uuid4().hex}.{file_ext}"
+                target_bucket = source_bucket
+                target_path = source_path
+                target_mime_type = source_asset.mime_type
+
+                try:
+                    if not OrderService._is_video_asset(source_asset):
+                        file_bytes = supabase_admin.storage.from_(source_bucket).download(source_path)
+                        fallback_content_type = f"image/{file_ext}"
+                        supabase_admin.storage.from_(order_bucket).upload(
+                            path=order_storage_path,
+                            file=file_bytes,
+                            file_options={"content-type": source_asset.mime_type or fallback_content_type},
+                        )
+                        target_bucket = order_bucket
+                        target_path = order_storage_path
+                        target_mime_type = source_asset.mime_type or fallback_content_type
+                    else:
+                        logger.info(
+                            "Se preserva la referencia original del asset de video para la orden %s: %s/%s",
+                            order.id,
+                            source_bucket,
+                            source_path,
+                        )
+
+                    with db.begin_nested():
+                        db.add(
+                            FileAsset(
+                                bucket_name=target_bucket,
+                                storage_path=target_path,
+                                file_type="reference_image",
+                                order_item_id=item.id,
+                                is_active=True,
+                                media_kind=source_asset.media_kind,
+                                media_role=source_media_role,
+                                sort_order=None,
+                                mime_type=target_mime_type,
+                            )
+                        )
+                        db.flush()
+                    copied_assets += 1
+                except Exception as exc:
+                    logger.warning(
+                        "No se pudo copiar asset %s/%s para orden %s; se usará la referencia original: %s",
+                        source_bucket,
+                        source_path,
+                        order.id,
+                        exc,
+                    )
+                    try:
+                        with db.begin_nested():
+                            db.add(
+                                FileAsset(
+                                    bucket_name=source_bucket,
+                                    storage_path=source_path,
+                                    file_type="reference_image",
+                                    order_item_id=item.id,
+                                    is_active=True,
+                                    media_kind=source_asset.media_kind,
+                                    media_role=source_media_role,
+                                    sort_order=None,
+                                    mime_type=source_asset.mime_type,
+                                )
+                            )
+                            db.flush()
+                        copied_assets += 1
+                    except Exception as exc2:
+                        logger.error(f"Error al crear FileAsset de fallback para {source_bucket}/{source_path}: {str(exc2)}")
+                        continue
 
         if copied_assets == 0:
             raise ValueError("No se pudo copiar la media del producto")
@@ -1054,15 +1279,13 @@ class OrderService:
         base_price = float(product.base_price)
         subtotal = base_price * data.quantity
         _, _, total_amount = OrderService._calculate_amounts_with_vat(subtotal)
-        
+
         item.unit_price = base_price
         item.total_price = subtotal
-        
         order.total_amount = total_amount
         db.commit()
         db.refresh(order)
-        
-        # Crear registro en transactions
+
         OrderService._create_transaction(
             db=db,
             order_id=order.id,
@@ -1071,7 +1294,7 @@ class OrderService:
             payment_method="payu",
         )
         db.commit()
-        
+
         return order
 
     @staticmethod
@@ -1091,10 +1314,21 @@ class OrderService:
         # Admins can see any order. Funcionarios see orders linked to their company via the product.
         if role_name == "administrador":
             pass
-        elif role_name == "funcionario":
-            if not company_id:
+        elif role_name in {"funcionario", "funcionario_adm"}:
+            pending_stage = OrderService._ensure_stage(db, "Pendiente")
+            is_pending_custom_order = (
+                db.query(Order.id)
+                .filter(Order.id == order_id)
+                .filter(Order.items.any(OrderItem.current_stage_id == pending_stage.id))
+                .filter(Order.items.any(OrderItem.product_id.is_(None)))
+                .first()
+            )
+
+            if not company_id and not is_pending_custom_order:
                 return None
-            query = query.filter(Order.items.any(OrderItem.product.has(Product.company_id == company_id)))
+
+            if not is_pending_custom_order:
+                query = query.filter(Order.items.any(OrderItem.product.has(Product.company_id == company_id)))
         else:
             # Regular users can only see their own orders
             query = query.filter(Order.user_id == user_id)

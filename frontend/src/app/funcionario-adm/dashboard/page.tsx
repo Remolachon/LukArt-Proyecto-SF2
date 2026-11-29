@@ -40,11 +40,11 @@ export default function FuncionarioAdmDashboard() {
               Panel de Administración
             </h1>
             <p className="text-sm text-muted-foreground sm:text-base">
-              Gestiona pedidos, producción y el equipo de tu empresa
+              Gestiona pedidos, asigna solicitudes pendientes y organiza el equipo de tu empresa
             </p>
           </div>
-          <Link href="/funcionario/calendario">
-            <Button>Ver Calendario</Button>
+          <Link href="/funcionario/pedidos-pendientes">
+            <Button>Pedidos Pendientes</Button>
           </Link>
         </div>
 
@@ -59,7 +59,7 @@ export default function FuncionarioAdmDashboard() {
         {/* ── ACCESOS RÁPIDOS (mismo bloque que el dashboard funcionario) ── */}
         <section>
           <h2 className="mb-4 text-xl font-semibold">Accesos Rápidos</h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <QuickActionCard
               href="/funcionario/pedidos"
               icon={<Package className="h-5 w-5 text-primary" />}
@@ -68,21 +68,14 @@ export default function FuncionarioAdmDashboard() {
               description="Actualizar estados"
             />
             <QuickActionCard
-              href="/funcionario/calendario"
-              icon={<Clock className="h-5 w-5 text-white" />}
-              iconBg="bg-gradient-to-br from-accent to-accent-magenta"
-              title="Calendario"
-              description="Organizar producción"
-            />
-            <QuickActionCard
               href="/funcionario/marketplace"
               icon={<ShoppingBag className="h-5 w-5 text-primary" />}
               iconBg="bg-primary/10"
-              title="Marketplace"
+              title="Gestionar Marketplace"
               description="Administrar productos"
             />
             <QuickActionCard
-              href="/funcionario/ventas"
+              href="/funcionario-adm/ventas"
               icon={<TrendingUp className="h-5 w-5 text-white" />}
               iconBg="bg-gradient-to-br from-blue-500 to-indigo-600"
               title="Ventas y Finanzas"
